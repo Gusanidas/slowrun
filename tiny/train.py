@@ -175,6 +175,20 @@ def _load_fa3():
 
 _fa3 = _load_fa3()
 
+
+def _load_fa2():
+    """Try the standalone flash_attn (FA2) package. Works on Blackwell/B200 if pip-installed."""
+    if not torch.cuda.is_available():
+        return None
+    try:
+        import flash_attn as _fa2_mod
+        return _fa2_mod
+    except Exception:
+        return None
+
+_fa2 = _load_fa2() if _fa3 is None else None
+
+
 def _sdpa_attention(q, k, v, window_size, enable_gqa):
     Tq, Tk = q.size(2), k.size(2)
     window = window_size[0]
@@ -194,9 +208,11 @@ def _sdpa_attention(q, k, v, window_size, enable_gqa):
     return F.scaled_dot_product_attention(q, k, v, attn_mask=mask, enable_gqa=enable_gqa)
 
 def flash_attn_func(q, k, v, causal=False, window_size=(-1, -1)):
-    """Flash Attention for training. q,k,v: (B, T, H, D)."""
+    """Flash Attention for training. q,k,v: (B, T, H, D). FA3 -> FA2 -> SDPA."""
     if _fa3 is not None:
         return _fa3.flash_attn_func(q, k, v, causal=causal, window_size=window_size)
+    if _fa2 is not None:
+        return _fa2.flash_attn_func(q, k, v, causal=causal, window_size=window_size)
     q, k, v = q.transpose(1, 2), k.transpose(1, 2), v.transpose(1, 2)
     enable_gqa = q.size(1) != k.size(1)
     y = _sdpa_attention(q, k, v, window_size, enable_gqa)
@@ -774,11 +790,13 @@ if device_type == "cuda":
     elif "a100" in gpu_name: gpu_peak_flops = 312e12
     elif "4090" in gpu_name: gpu_peak_flops = 165.2e12
 
-# FA3 status
+# FA backend status
 if _fa3 is not None:
     print0("Using Flash Attention 3 (Hopper GPU detected)")
+elif _fa2 is not None:
+    print0(f"Using Flash Attention 2 ({_fa2.__name__} v{getattr(_fa2, '__version__', '?')})")
 else:
-    print0("Using PyTorch SDPA fallback (no FA3)")
+    print0("Using PyTorch SDPA fallback (no FA3, no FA2)")
 
 # Run / logging paths
 run_name, run_dir = resolve_run_dir(args.run_name)
